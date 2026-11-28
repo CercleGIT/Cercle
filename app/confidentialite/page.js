@@ -58,6 +58,9 @@ export default function Page() {
       <h2>Traduction automatique</h2>
       <p>Les publications, commentaires et annonces écrits dans une autre langue que la tienne sont traduits automatiquement : leur texte est envoyé depuis ton appareil à un service de traduction tiers, MyMemory, qui le traite selon ses propres conditions. Tu peux désactiver cette traduction automatique dans Paramètres. Les messages privés ne sont jamais envoyés automatiquement : seul un clic sur « Traduire » les envoie. Ce service ne reçoit pas les autres données de ton compte.</p>
 
+      <h2>Cercle IA (assistante)</h2>
+      <p>Quand tu écris à Cercle IA, tes messages sont envoyés à un prestataire d’intelligence artificielle tiers qui génère la réponse. Avec les offres gratuites de certains prestataires, les échanges peuvent être utilisés pour améliorer leurs services : ne partage jamais de mot de passe, de code de confirmation ou d’information sensible. L’historique de ta conversation est conservé uniquement sur ton appareil. Cercle enregistre seulement le nombre de messages que tu envoies chaque jour, pour limiter l’usage.</p>
+
       <h2>Mineurs</h2>
       <p>Cercle est réservé aux personnes de 18 ans et plus. Si tu penses qu’un mineur de moins de 18 ans s’est inscrit, signale-le à l’adresse de contact : le compte sera supprimé.</p>
 
