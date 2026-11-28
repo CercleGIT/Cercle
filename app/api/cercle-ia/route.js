@@ -6,11 +6,16 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
 // Prestataires gratuits compatibles OpenAI. La clé de l'un d'eux suffit (variable d'environnement Vercel).
+// Si le premier modèle est refusé, on essaie les suivants.
 const FOURNISSEURS = [
-  { cle: 'GEMINI_API_KEY', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', modele: 'gemini-2.5-flash' },
-  { cle: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', modele: 'llama-3.3-70b-versatile' },
-  { cle: 'MISTRAL_API_KEY', url: 'https://api.mistral.ai/v1/chat/completions', modele: 'mistral-small-latest' },
+  { nom: 'gemini', cle: 'GEMINI_API_KEY', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', modeles: ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash'] },
+  { nom: 'groq', cle: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', modeles: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] },
+  { nom: 'mistral', cle: 'MISTRAL_API_KEY', url: 'https://api.mistral.ai/v1/chat/completions', modeles: ['mistral-small-latest'] },
 ]
+
+class ErreurIA extends Error {
+  constructor(status, detail) { super('HTTP ' + status); this.status = status; this.detail = detail }
+}
 
 function nettoyer(messages) {
   const liste = (Array.isArray(messages) ? messages : [])
@@ -28,21 +33,29 @@ async function viaClaude(messages) {
     body: JSON.stringify({ model: process.env.IA_MODELE || 'claude-haiku-5-5', max_tokens: 800, system: CONTEXTE, messages }),
     signal: AbortSignal.timeout(25000),
   })
-  if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e }
+  if (!r.ok) throw new ErreurIA(r.status, (await r.text().catch(() => '')).slice(0, 300))
   const d = await r.json()
   return (d.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim()
 }
 
 async function viaCompatible(f, messages) {
-  const r = await fetch(f.url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + process.env[f.cle] },
-    body: JSON.stringify({ model: process.env.IA_MODELE || f.modele, messages: [{ role: 'system', content: CONTEXTE }, ...messages], max_tokens: 1500, temperature: 0.6 }),
-    signal: AbortSignal.timeout(25000),
-  })
-  if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e }
-  const d = await r.json()
-  return String(d.choices?.[0]?.message?.content || '').trim()
+  const modeles = process.env.IA_MODELE ? [process.env.IA_MODELE] : f.modeles
+  let derniere = null
+  for (const modele of modeles) {
+    const r = await fetch(f.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + String(process.env[f.cle]).trim() },
+      body: JSON.stringify({ model: modele, messages: [{ role: 'system', content: CONTEXTE }, ...messages], max_tokens: 1500, temperature: 0.6 }),
+      signal: AbortSignal.timeout(25000),
+    })
+    if (r.ok) {
+      const d = await r.json()
+      return String(d.choices?.[0]?.message?.content || '').trim()
+    }
+    derniere = new ErreurIA(r.status, (await r.text().catch(() => '')).slice(0, 300))
+    if (r.status !== 400 && r.status !== 404) break   // clé refusée ou quota : inutile d'essayer un autre modèle
+  }
+  throw derniere
 }
 
 export async function POST(req) {
@@ -75,7 +88,12 @@ export async function POST(req) {
     const reponse = fournisseur === 'claude' ? await viaClaude(messages) : await viaCompatible(fournisseur, messages)
     return NextResponse.json({ reponse: reponse || 'Je n’ai pas pu répondre. Peux-tu reformuler ta question ?' })
   } catch (e) {
-    if (e.status === 429) return erreur('Cercle IA est très sollicitée en ce moment. Réessaie dans une minute.', 429)
-    return erreur('Cercle IA est indisponible pour le moment. Réessaie plus tard.', 502)
+    console.error('Cercle IA :', fournisseur === 'claude' ? 'claude' : fournisseur.nom, e.status || e.name, e.detail || e.message)
+    if (e.status === 429) return erreur('Cercle IA est très sollicitée en ce moment (limite gratuite atteinte). Réessaie dans une minute.', 429)
+    if (e.status === 401 || e.status === 403) return erreur('Cercle IA est indisponible : la clé est refusée (code ' + e.status + '). Vérifie la clé dans Vercel.', 502)
+    if (e.status === 404) return erreur('Cercle IA est indisponible : modèle introuvable (code 404).', 502)
+    if (e.status === 400) return erreur('Cercle IA est indisponible : demande refusée par le fournisseur (code 400).', 502)
+    const code = e.status ? 'code ' + e.status : e.name === 'TimeoutError' ? 'délai dépassé' : 'connexion impossible'
+    return erreur('Cercle IA est indisponible pour le moment (' + code + '). Réessaie plus tard.', 502)
   }
 }
