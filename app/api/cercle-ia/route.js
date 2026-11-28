@@ -17,6 +17,26 @@ class ErreurIA extends Error {
   constructor(status, detail) { super('HTTP ' + status); this.status = status; this.detail = detail }
 }
 
+// Demande à Google quels modèles Gemini sont disponibles pour cette clé (leurs noms changent souvent)
+let cacheModeles = { t: 0, liste: [] }
+async function modelesGemini(cle) {
+  if (Date.now() - cacheModeles.t < 600000 && cacheModeles.liste.length) return cacheModeles.liste
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': cle }, signal: AbortSignal.timeout(6000) })
+    if (!r.ok) return []
+    const d = await r.json()
+    const noms = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => String(m.name).replace(/^models\//, ''))
+    const bons = noms.filter(n => /^gemini-.*flash/.test(n) && !/(image|tts|live|audio|native|embedding|robotics|computer|thinking|exp|vision|latest)/.test(n))
+    const note = n => (/preview|-\d{2}-\d{2}|-\d{3}$/.test(n) ? 10 : 0) + (/lite/.test(n) ? 0 : 1)
+    bons.sort((a, b) => note(a) - note(b) || b.localeCompare(a, 'en', { numeric: true }))
+    cacheModeles = { t: Date.now(), liste: bons }
+    return bons
+  } catch { return [] }
+}
+
+// Importance d'une erreur : on affiche la plus utile (surcharge ou quota avant « modèle introuvable »)
+const rang = e => { const s = e && e.status; return s === 429 ? 6 : [500, 502, 503, 504].includes(s) ? 5 : s === 401 || s === 403 ? 4 : s === 400 ? 3 : s === 404 ? 1 : 2 }
+
 function nettoyer(messages) {
   const liste = (Array.isArray(messages) ? messages : [])
     .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
@@ -39,11 +59,17 @@ async function viaClaude(messages) {
 }
 
 async function viaCompatible(f, messages) {
-  const modeles = process.env.IA_MODELE ? [process.env.IA_MODELE] : f.modeles
+  let modeles = process.env.IA_MODELE ? [process.env.IA_MODELE] : f.modeles
+  if (f.nom === 'gemini' && !process.env.IA_MODELE) {
+    const dyn = await modelesGemini(String(process.env[f.cle]).trim())
+    modeles = [...new Set([...dyn.slice(0, 4), ...f.modeles])].slice(0, 6)
+  }
   const debut = Date.now()
-  let derniere = null
+  const essais = []
+  let meilleure = null
   for (const modele of modeles) {
     if (Date.now() - debut > 18000) break
+    let erreurEssai = null
     try {
       const r = await fetch(f.url, {
         method: 'POST',
@@ -55,16 +81,22 @@ async function viaCompatible(f, messages) {
         const d = await r.json()
         const texte = String(d.choices?.[0]?.message?.content || '').trim()
         if (texte) return texte
-        derniere = new ErreurIA(200, 'réponse vide')
-        continue
+        erreurEssai = new ErreurIA(200, 'réponse vide')
+        essais.push(modele + ' : réponse vide')
+      } else {
+        erreurEssai = new ErreurIA(r.status, (await r.text().catch(() => '')).slice(0, 300))
+        essais.push(modele + ' : ' + r.status)
+        if (r.status === 401 || r.status === 403) { meilleure = erreurEssai; break }   // clé refusée : inutile de continuer
       }
-      derniere = new ErreurIA(r.status, (await r.text().catch(() => '')).slice(0, 300))
-      if (r.status === 401 || r.status === 403) break   // clé refusée : inutile d'essayer un autre modèle
     } catch (e) {
-      derniere = e
+      erreurEssai = e
+      essais.push(modele + ' : ' + (e.name === 'TimeoutError' ? 'délai dépassé' : 'connexion'))
     }
+    if (!meilleure || rang(erreurEssai) > rang(meilleure)) meilleure = erreurEssai
   }
-  throw derniere || new ErreurIA(0, 'aucune réponse')
+  const e = meilleure || new ErreurIA(0, 'aucune réponse')
+  e.essais = essais
+  throw e
 }
 
 export async function POST(req) {
@@ -107,11 +139,17 @@ export async function POST(req) {
   }
 
   const s = derniere && derniere.status
+  // Les administrateurs voient le détail des essais pour comprendre le problème
+  let detail = ''
+  if (derniere && derniere.essais && derniere.essais.length) {
+    const { data: adm } = await sb.from('admins').select('user_id').eq('user_id', u.user.id).maybeSingle()
+    if (adm) detail = ' Détail (administrateur) : ' + derniere.essais.join(' · ')
+  }
   if (s === 429) return erreur('Cercle IA est très sollicitée (limite gratuite atteinte). Réessaie dans une minute.', 429)
-  if (s === 500 || s === 502 || s === 503 || s === 504) return erreur('Le service d’IA est surchargé en ce moment (code ' + s + '). Réessaie dans un instant.', 502)
-  if (s === 401 || s === 403) return erreur('Cercle IA est indisponible : la clé est refusée (code ' + s + '). Vérifie la clé dans Vercel.', 502)
-  if (s === 404) return erreur('Cercle IA est indisponible : modèle introuvable (code 404).', 502)
-  if (s === 400) return erreur('Cercle IA est indisponible : demande refusée par le fournisseur (code 400).', 502)
+  if (s === 500 || s === 502 || s === 503 || s === 504) return erreur('Le service d’IA est surchargé en ce moment (code ' + s + '). Réessaie dans un instant.' + detail, 502)
+  if (s === 401 || s === 403) return erreur('Cercle IA est indisponible : la clé est refusée (code ' + s + '). Vérifie la clé dans Vercel.' + detail, 502)
+  if (s === 404) return erreur('Cercle IA est indisponible : modèle introuvable (code 404).' + detail, 502)
+  if (s === 400) return erreur('Cercle IA est indisponible : demande refusée par le fournisseur (code 400).' + detail, 502)
   const code = s ? 'code ' + s : derniere && derniere.name === 'TimeoutError' ? 'délai dépassé' : 'connexion impossible'
-  return erreur('Cercle IA est indisponible pour le moment (' + code + '). Réessaie plus tard.', 502)
+  return erreur('Cercle IA est indisponible pour le moment (' + code + '). Réessaie plus tard.' + detail, 502)
 }
