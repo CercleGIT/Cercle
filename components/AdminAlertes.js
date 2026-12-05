@@ -3,8 +3,8 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 
-const TYPES = { publication: 'Publication', commentaire: 'Commentaire', annonce: 'Annonce' }
-const TABLES = { publication: 'posts', commentaire: 'comments', annonce: 'annonces' }
+const TYPES = { publication: 'Publication', commentaire: 'Commentaire', annonce: 'Annonce', emploi: 'Offre d’emploi' }
+const TABLES = { publication: 'posts', commentaire: 'comments', annonce: 'annonces', emploi: 'emplois' }
 const CATEGORIES = ['menace', 'haine', 'arnaque', 'drogue', 'arme', 'sexuel', 'mineurs', 'autre']
 
 // Contenus suspects détectés automatiquement + liste des mots surveillés
