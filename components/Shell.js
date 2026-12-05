@@ -9,6 +9,7 @@ import Appel from '@/components/Appel'
 import Icone from '@/components/Icones'
 import IconeLive from '@/components/IconeLive'
 import IconeIA from '@/components/IconeIA'
+import IconeEmploi from '@/components/IconeEmploi'
 import { jouer } from '@/lib/sons'
 
 // Barre du haut (ordinateur) et barre du bas (téléphone)
@@ -20,6 +21,7 @@ const PRINCIPAL = [
 const PLUS = [
   ['/live', 'Passer en live', 'live'],
   ['/ia', 'Cercle IA', 'ia'],
+  ['/emplois', 'Emplois', 'emploi'],
   ['/chaines', 'Chaînes', 'etoile'],
   ['/groupes', 'Groupes', 'groupe'], ['/createurs', 'Créateurs', 'etoile'], ['/proximite', 'À proximité', 'position'],
   ['/evenements', 'Événements', 'calendrier'], ['/jeux', 'Jeux', 'jeux', true], ['/recherche', 'Recherche', 'recherche'],
@@ -98,7 +100,7 @@ export default function Shell({ children }) {
             <div className="grille-plus">
               {PLUS.map(([href, nom, ic, mobile]) => (
                 <Link key={href} href={href} className={(mobile ? 'seulement-mobile ' : '') + (estActif(path, href) ? 'actif' : '')}>
-                  {ic === 'live' ? <IconeLive taille={26} /> : ic === 'ia' ? <IconeIA taille={26} /> : <Icone nom={ic} taille={26} />}<span>{nom}</span>
+                  {ic === 'live' ? <IconeLive taille={26} /> : ic === 'ia' ? <IconeIA taille={26} /> : ic === 'emploi' ? <IconeEmploi taille={26} /> : <Icone nom={ic} taille={26} />}<span>{nom}</span>
                 </Link>
               ))}
             </div>
